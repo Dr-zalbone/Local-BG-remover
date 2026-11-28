@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from bgremover.engine import Remover  # noqa: E402
+from bgremover.engine import Remover, available_gpu_provider  # noqa: E402
 from bgremover.media import (Background, Compositor, ffmpeg_exe, kind_of, probe_video,  # noqa: E402
                              process_image, process_video)
 from bgremover.models import MODELS, MODELS_BY_KEY, download, is_downloaded  # noqa: E402
@@ -77,6 +77,18 @@ class TestPipeline(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    @unittest.skipUnless(available_gpu_provider(), "no GPU execution provider")
+    def test_gpu_matches_cpu(self):
+        src = self.dir / "disc_gpu.png"
+        make_test_image(src)
+        img = Image.open(src).convert("RGB")
+        gpu = Remover(self.info, device="gpu")
+        self.assertTrue(gpu.device.startswith("GPU"), gpu.fallback_reason)
+        cpu = Remover(self.info, device="cpu")
+        self.assertEqual(cpu.device, "CPU")
+        diff = np.abs(np.asarray(gpu.mask(img), np.float32) - np.asarray(cpu.mask(img), np.float32))
+        self.assertLess(diff.mean(), 2.0)
 
     def test_image_transparent(self):
         src = self.dir / "disc.png"

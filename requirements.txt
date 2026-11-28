@@ -1,5 +1,6 @@
 numpy>=1.26
-onnxruntime>=1.18
+onnxruntime-directml>=1.18; sys_platform == 'win32'
+onnxruntime>=1.18; sys_platform != 'win32'
 pillow>=10.0
 tkinterdnd2>=0.4.2
 imageio-ffmpeg>=0.5

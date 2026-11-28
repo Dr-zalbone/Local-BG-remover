@@ -32,6 +32,8 @@ def main(argv=None) -> int:
     p.add_argument("--bg-image", help="background image for --bg image")
     p.add_argument("--video-format", default="webm", choices=sorted(VIDEO_FORMATS))
     p.add_argument("--smooth", type=float, default=0.0, help="video mask smoothing 0..0.9")
+    p.add_argument("--device", default="auto", choices=["auto", "gpu", "cpu"],
+                   help="auto = GPU (DirectML) if available, else CPU")
     p.add_argument("--mask-only", action="store_true", help="write the black/white mask instead")
     p.add_argument("--version", action="version", version=__version__)
     a = p.parse_args(argv)
@@ -41,7 +43,8 @@ def main(argv=None) -> int:
         print(f"Downloading model {info.label} ({info.size_mb} MB)...")
         download(info, lambda d, t: print(f"\r  {d * 100 // t}%", end="", flush=True))
         print()
-    remover = Remover(info)
+    remover = Remover(info, device=a.device)
+    print(f"Running on: {remover.device}" + (f" ({remover.fallback_reason})" if remover.fallback_reason else ""))
     bg = Background(a.bg, a.color, a.bg_image)
     failures = 0
     for item in a.inputs:

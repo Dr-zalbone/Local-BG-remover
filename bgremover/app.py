@@ -28,6 +28,7 @@ except Exception:  # drag & drop is optional; browsing still works
     HAS_DND = False
 
 PREVIEW_W, PREVIEW_H = 380, 280
+DEVICE_LABELS = {"auto": "Auto (GPU if available)", "gpu": "GPU", "cpu": "CPU only"}
 
 
 def settings_file() -> Path:
@@ -112,6 +113,8 @@ class App:
         self.out_dir = tk.StringVar(value=s.get("out_dir", ""))
         self.smooth = tk.BooleanVar(value=s.get("smooth", True))
         self.mask_only = tk.BooleanVar(value=False)
+        self.device = s.get("device", "auto") if s.get("device") in DEVICE_LABELS else "auto"
+        self.remover_device = None
         self.status = tk.StringVar(value="Drop images or videos to get started.")
 
         self._build()
@@ -168,6 +171,17 @@ class App:
         r += 1
         self.dl_bar = ttk.Progressbar(sp, mode="determinate", maximum=1000)
         self.dl_bar.grid(row=r, column=0, columnspan=2, sticky="ew", pady=(2, 8))
+        r += 1
+
+        ttk.Label(sp, text="Run on").grid(row=r, column=0, sticky="w")
+        self.dev_combo = ttk.Combobox(sp, state="readonly", values=list(DEVICE_LABELS.values()))
+        self.dev_combo.grid(row=r, column=1, sticky="ew", pady=2)
+        self.dev_combo.current(list(DEVICE_LABELS).index(self.device))
+        self.dev_combo.bind("<<ComboboxSelected>>",
+                            lambda e: setattr(self, "device", list(DEVICE_LABELS)[self.dev_combo.current()]))
+        r += 1
+        self.dev_info = ttk.Label(sp, text=self._device_hint(), style="Hint.TLabel", wraplength=300)
+        self.dev_info.grid(row=r, column=0, columnspan=2, sticky="w")
         r += 1
 
         ttk.Separator(sp).grid(row=r, column=0, columnspan=2, sticky="ew", pady=4)
@@ -298,6 +312,14 @@ class App:
                 foreground="#9a6700")
             self.dl_bar["value"] = 0
 
+    def _device_hint(self) -> str:
+        from .engine import available_gpu_provider
+        prov = available_gpu_provider()
+        if prov is None:
+            return "No GPU runtime found: models run on the CPU."
+        name = {"DmlExecutionProvider": "DirectML", "CUDAExecutionProvider": "CUDA"}[prov]
+        return f"GPU acceleration available ({name}). Auto uses the GPU and falls back to the CPU."
+
     def _update_bg_widgets(self):
         self.color_swatch.configure(bg="#%02x%02x%02x" % tuple(self.bg_color[:3]))
         name = Path(self.bg_image.get()).name if self.bg_image.get() else "(no image chosen)"
@@ -310,7 +332,7 @@ class App:
     def _settings(self) -> dict:
         return {"model": self.model_var.get(), "bg_mode": self.bg_mode.get(), "bg_color": list(self.bg_color),
                 "bg_image": self.bg_image.get(), "video_fmt": self.video_fmt.get(),
-                "out_dir": self.out_dir.get(), "smooth": self.smooth.get()}
+                "out_dir": self.out_dir.get(), "smooth": self.smooth.get(), "device": self.device}
 
     def _show(self, canvas: tk.Canvas, img: Image.Image | None, key: str):
         canvas.delete("all")
@@ -499,6 +521,7 @@ class App:
         self.cancel.clear()
         key = self.model_var.get()
         self._set_busy(True)
+        self.dev_combo.configure(state="disabled")
         if not is_downloaded(MODELS_BY_KEY[key]):
             self.ensure_model(key, then=lambda: self._launch(todo, key))
         else:
@@ -519,6 +542,7 @@ class App:
         self.start_btn.configure(state="disabled" if busy else "normal")
         self.cancel_btn.configure(state="normal" if busy else "disabled")
         self.model_combo.configure(state="disabled" if busy else "readonly")
+        self.dev_combo.configure(state="disabled" if busy else "readonly")
 
     def cancel_run(self):
         self.cancel.set()
@@ -529,11 +553,15 @@ class App:
     def _work(self, todo, key, bg, opts):
         put = self.q.put
         try:
-            if self.remover is None or self.remover_key != key:
+            device = self.device
+            if self.remover is None or self.remover_key != key or self.remover_device != device:
                 put(("status", f"Loading AI model {MODELS_BY_KEY[key].label}…"))
                 from .engine import Remover
-                self.remover = Remover(MODELS_BY_KEY[key])
+                self.remover = None
+                self.remover = Remover(MODELS_BY_KEY[key], device=device)
                 self.remover_key = key
+                self.remover_device = device
+            put(("device", self.remover.device, self.remover.fallback_reason))
             n = len(todo)
             for idx, it in enumerate(todo):
                 if self.cancel.is_set():
@@ -556,6 +584,8 @@ class App:
                                             cancel=self.cancel, smooth=opts["smooth"],
                                             mask_only=opts["mask_only"])
                     put(("item", it["iid"], "Done", str(out)))
+                    if self.remover.fallback_reason:
+                        put(("device", self.remover.device, self.remover.fallback_reason))
                 except Cancelled:
                     put(("item", it["iid"], "Cancelled", None))
                     break
@@ -597,6 +627,10 @@ class App:
                 if self.tree.exists(iid):
                     self.tree.set(iid, "status", text if text != "Done" else "✓ Done")
                     self.tree.see(iid)
+        elif kind == "device":
+            _, dev, why = msg
+            text = f"Using: {dev}" + (f" — {why}" if why else "")
+            self.dev_info.configure(text=text, foreground="#9a6700" if why else "#1b7a2e")
         elif kind == "dl":
             _, key, d, t = msg
             if key == self.model_var.get():
