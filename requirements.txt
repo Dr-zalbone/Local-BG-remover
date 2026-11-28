@@ -1,0 +1,5 @@
+numpy>=1.26
+onnxruntime>=1.18
+pillow>=10.0
+tkinterdnd2>=0.4.2
+imageio-ffmpeg>=0.5

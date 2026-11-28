@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+models/
+build/
+dist/
+error.log
+*.part
+.delta/
